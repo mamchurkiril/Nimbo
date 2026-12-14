@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nimbo — cozy weather on your desktop</title>
+<meta name="claude:search" content="Лендинг приложения Nimbo: погода и атмосферные эффекты на рабочем столе. Есть интерактивное превью со снегом, дождём, листьями, лепестками и сиянием, тарифы, FAQ и переключатель EN/RU/UK.">
+<link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@600;700&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f0f1fc;--card:#fff;--ink:#2d2a4a;--mute:#66628a;--acc:#6553d6;--on:#fff;--soft:#e3e0fa;--shadow:0 14px 34px -18px #4b3fa055;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1b1932;--card:#272445;--ink:#efedff;--mute:#b3aed6;--acc:#a89aff;--on:#1b1932;--soft:#37325f;--shadow:none;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#1b1932;--card:#272445;--ink:#efedff;--mute:#b3aed6;--acc:#a89aff;--on:#1b1932;--soft:#37325f;--shadow:none;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:calc(80px + env(safe-area-inset-top,0px))}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.6 Nunito,system-ui,sans-serif}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
+h1,h2,h3,.logo{font-family:Comfortaa,Nunito,sans-serif;line-height:1.2;margin:0 0 .5em}
+h1{font-size:clamp(2rem,5.5vw,3.6rem)}h2{font-size:clamp(1.6rem,3.5vw,2.3rem);text-align:center}h3{font-size:1.15rem}
+a{color:inherit}p{margin:0 0 1em;color:var(--mute)}
+.wrap{width:min(1080px,100% - 32px);margin:auto}section{padding:72px 0}
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:9;background:var(--bg)}
+header .wrap{display:flex;align-items:center;gap:20px;padding:12px 0}
+.logo{font-size:1.35rem;margin:0 auto 0 0;text-decoration:none;font-weight:700}
+nav{display:flex;gap:20px}nav a{text-decoration:none;font-weight:600}
+.btn{display:inline-block;border:0;border-radius:99px;padding:12px 24px;font:800 1rem Nunito,sans-serif;background:var(--acc);color:var(--on);cursor:pointer;text-decoration:none;transition:transform .2s}
+.btn:hover{transform:translateY(-2px)}.alt{background:var(--soft);color:var(--ink)}
+header .btn,.lang{padding:7px 14px;font-size:.9rem}
+:focus-visible{outline:3px solid #ffb83d;outline-offset:3px}
+.hero{text-align:center;padding:48px 0 72px}.hero p{max-width:600px;margin:0 auto 24px;font-size:1.15rem}
+.row{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.desk{position:relative;height:clamp(360px,50vw,500px);margin-top:40px;border-radius:32px;overflow:hidden;box-shadow:var(--shadow);background:linear-gradient(var(--s1),var(--s2));color:#fff;text-align:left}
+.desk[data-w=snow]{--s1:#39477c;--s2:#a9b7e4}.desk[data-w=rain]{--s1:#3f566b;--s2:#8fa8b8}
+.desk[data-w=leaves]{--s1:#7a4a6d;--s2:#f0b27a}.desk[data-w=petals]{--s1:#7d8fd0;--s2:#f4bfd3}.desk[data-w=aurora]{--s1:#0d1535;--s2:#245a68}
+.cloud{position:absolute;width:180px;height:46px;border-radius:99px;background:#fff3;top:60px;left:-200px;animation:drift 60s linear infinite}
+.cloud::after{content:"";position:absolute;width:84px;height:84px;border-radius:50%;background:inherit;left:44px;top:-36px}
+.cloud+.cloud{top:150px;animation-duration:90s;animation-delay:-40s}
+@keyframes drift{to{left:110%}}
+.lights{position:absolute;inset:0 0 auto;display:flex;justify-content:space-around;border-top:2px solid #1d244188}
+.lights i{width:10px;height:15px;border-radius:50%;background:#ffd166;box-shadow:0 0 14px 3px #ffc247aa;animation:glow 2.4s infinite alternate}
+.lights i:nth-child(3n){background:#ff9ab5}.lights i:nth-child(3n+1){background:#9fdcff;animation-delay:-1.2s}
+@keyframes glow{to{opacity:.5}}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.widget{position:absolute;right:6%;top:25%;width:min(270px,80%);padding:20px 24px;border-radius:26px;background:#1d2441b3;backdrop-filter:blur(10px)}
+.widget b{display:block;font:700 3.4rem/1.1 Comfortaa,sans-serif}.widget small{font-size:.95rem}
+.tabs{position:absolute;bottom:14px;inset-inline:10px;display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+.tabs button{border:0;border-radius:99px;padding:7px 14px;font:600 .9rem Nunito,sans-serif;background:#1d2441cc;color:#fff;cursor:pointer}
+.tabs button[aria-pressed=true]{background:#fff;color:#2d2a4a}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:20px;margin-top:32px}
+.card{background:var(--card);border-radius:28px;padding:28px;box-shadow:var(--shadow)}.card p{margin:0}
+.ico{font-size:2rem}
+ol{list-style:none;padding:0;counter-reset:s}ol li{counter-increment:s}
+ol li::before{content:counter(s);display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--soft);font-weight:800;margin-bottom:12px}
+.free{max-width:640px;margin:32px auto 0;text-align:center}.free p{margin-bottom:20px}
+.faq{max-width:720px}details{background:var(--card);border-radius:20px;padding:16px 22px;margin-bottom:12px}summary{cursor:pointer;font-weight:800}details p{margin:10px 0 0}
+footer{padding:40px 0;background:var(--soft)}footer .row{justify-content:flex-start;gap:8px 22px;margin-bottom:16px}
+footer button{border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
+dialog{border:0;border-radius:24px;background:var(--card);color:var(--ink);max-width:min(440px,92%);padding:28px}dialog::backdrop{background:#1116}
+#toast{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:max-content;max-width:92%;margin-bottom:20px;padding:12px 20px;border-radius:16px;background:var(--ink);color:var(--bg);z-index:20;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+#toast:empty{display:none}
+@media(max-width:720px){nav{display:none}header .wrap{gap:10px}.widget{right:auto;left:10%;top:22%}}
+body{background:radial-gradient(60% 520px at 10% 0,#f9c9dd66,transparent),radial-gradient(60% 600px at 95% 120px,#a9d8ff66,transparent),var(--bg)}
+.desk{border:6px solid var(--card);box-shadow:0 40px 70px -30px #4b3fa080;--far:#cdd7f6;--near:#f4f6ff}
+.desk[data-w=rain]{--far:#587268;--near:#3f5a50}.desk[data-w=leaves]{--far:#b8684a;--near:#8c4a3c}.desk[data-w=petals]{--far:#a9cfa4;--near:#7fb489}.desk[data-w=aurora]{--far:#566a96;--near:#aebbe0}
+.land{position:absolute;bottom:0;left:0;width:100%;height:48%}.far{fill:var(--far)}.near{fill:var(--near)}
+.moon{position:absolute;left:10%;top:44px;width:64px;height:64px;border-radius:50%;background:#fff3c4;box-shadow:0 0 50px 14px #ffe9a066}
+.widget{border:1px solid #fff4;box-shadow:0 20px 40px -20px #000a}
+.btn{box-shadow:0 10px 22px -12px var(--acc)}
+.card{border:1px solid var(--soft);background:linear-gradient(150deg,color-mix(in srgb,var(--tint,#b8aaff) 24%,var(--card)),var(--card) 70%)}
+.card:nth-child(2){--tint:#ff9fc0}.card:nth-child(3){--tint:#ffc75f}.card:nth-child(4){--tint:#6fd6b5}
+.ico{display:grid;place-items:center;width:64px;height:64px;border-radius:22px;background:var(--card);box-shadow:var(--shadow);margin-bottom:18px}
+.free{border:0;padding:48px 28px;background:linear-gradient(135deg,#4c3fa8,#8a5aa8 60%,#b9607f);color:#fff}.free p{color:#fff}.free .btn{background:#ffd166;color:#2d2a4a}
+details[open]{box-shadow:var(--shadow)}
+@media(max-width:720px){.moon{width:44px;height:44px}}
+.lights i{background:var(--l1,#ffd166);box-shadow:0 0 14px 3px var(--l1,#ffc247)}.lights i:nth-child(3n){background:var(--l2,#ff9ab5);box-shadow:0 0 14px 3px var(--l2,#ff9ab5)}.lights i:nth-child(3n+1){background:var(--l3,#9fdcff);box-shadow:0 0 14px 3px var(--l3,#9fdcff)}
+.gal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:28px 20px;margin-top:32px}
+.gal div{height:180px;border-radius:26px;background:var(--g);display:grid;place-items:center;font-size:4.5rem;margin-bottom:14px;box-shadow:var(--shadow)}.gal h3{margin:0}.gal p{margin:0}
+.night{background:#16213e;color:#fff;border-radius:32px;padding:44px 20px;text-align:center}
+.name{font:700 clamp(2rem,8vw,4rem)/1.3 Comfortaa,sans-serif;color:#fff;text-shadow:0 0 8px var(--l1,#ffd166),0 0 24px var(--l2,#ff9ab5),0 0 44px var(--l3,#9fdcff);overflow-wrap:anywhere;margin-bottom:16px}
+.night input{width:min(320px,100%);border:1px solid #fff5;border-radius:99px;padding:12px 20px;background:#fff1;color:#fff;font:600 1rem Nunito,sans-serif;text-align:center;margin-bottom:20px}.night input::placeholder{color:#c9d0ee}
+.night button{border:2px solid transparent;border-radius:99px;padding:8px 16px;background:#fff2;color:#fff;font:600 .9rem Nunito,sans-serif;cursor:pointer}.night button[aria-pressed=true]{border-color:#fff}
+.desk[data-w=sunny]{--s1:#5f9fd8;--s2:#ffe1b0;--far:#a9cf8f;--near:#76ad6e}.desk[data-w=night]{--s1:#1c1a45;--s2:#7a4f7d;--far:#3d3a6b;--near:#282650}.desk[data-w=sunny] .moon{background:#ffd23f}
+.plans{max-width:760px;margin-inline:auto}.plans ul{padding-left:20px}.soon{border:2px dashed var(--acc)}.btn:disabled{opacity:.7;cursor:default}
+@media(max-width:420px){header .btn:not(.lang){display:none}}
+body{background:linear-gradient(#1d2759 0,#56659f 600px,transparent 980px),radial-gradient(50% 600px at 90% 1200px,#a9d8ff55,transparent),var(--bg)}
+header{background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(14px)}
+.hero h1,.hero>p{color:#fff}.hero h1{text-shadow:0 4px 30px #0b1033aa}
+.gal div{position:relative;overflow:hidden;transition:transform .3s}.gal article:hover div{transform:translateY(-6px)}
+.gal div::before{content:"";position:absolute;inset:0 0 auto;height:24px;background:radial-gradient(circle at 22px -4px,#fff 23px,transparent 24px) 0 0/40px 24px repeat-x}
+footer{border-radius:50% 50% 0 0/44px 44px 0 0;padding-top:64px;margin-top:40px}
+.free{padding:48px 24px}.free h2{color:#fff}.free ul{list-style:none;padding:0;margin:0 0 28px}.free li{background:#fff2;border-radius:99px;padding:6px 16px}
+#snow{position:fixed;inset:0;z-index:8}
+#snowbtn{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:11;width:46px;height:46px;border:0;border-radius:50%;background:var(--card);box-shadow:0 8px 24px #0004;font-size:1.3rem;cursor:pointer}#snowbtn[aria-pressed=false]{filter:grayscale(1);opacity:.6}
+.big{font-size:1.2rem;padding:18px 36px;background:linear-gradient(135deg,#ffd978,#ffad66);color:#2d2244;box-shadow:0 0 0 6px #ffd97833,0 18px 36px -12px #ff9d55}.big::before{content:"⬇  "}
+.hero{position:relative}.hero>*{position:relative}.hero::before{content:"";position:absolute;inset:0 0 auto;height:380px;pointer-events:none;background:radial-gradient(2px 2px at 20px 30px,#fff,transparent),radial-gradient(1.5px 1.5px at 130px 90px,#ffe9b0,transparent),radial-gradient(1px 1px at 75px 160px,#fff,transparent);background-size:190px 200px;animation:glow 3s infinite alternate}
+.hero .desk{position:relative;box-shadow:0 0 80px -10px #aebcff99,0 40px 70px -30px #1d2759}
+.card{transition:transform .25s}.card:hover{transform:translateY(-4px)}
+.cta{text-align:center;padding:56px 20px;border-radius:40px;background:linear-gradient(#1d2759,#56659f);color:#fff;box-shadow:var(--shadow)}.cta div{font-size:3.5rem}.cta h2{color:#fff;margin-bottom:28px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<a class="logo" href="#top">☁️ Nimbo</a>
+<nav><a href="#features" data-en="Features">Возможности</a><a href="#setup" data-en="How it works">Как это работает</a><a href="#pricing" data-en="Free">Бесплатно</a><a href="#faq" data-en="FAQ">Вопросы</a></nav>
+<select class="btn alt lang" id="lang" aria-label="Language"><option value="en">EN</option><option value="ru">RU</option><option value="uk">UK</option></select>
+<button class="btn" data-dl="win" data-en="Download">Скачать</button>
+</div></header>
+
+<main id="top">
+<div class="hero wrap">
+<h1 data-en="A cosy sky, right on your desktop">Уютная погода прямо на вашем рабочем столе</h1>
+<p data-en="Nimbo shows the forecast and adds snow, rain, leaves or northern lights over your wallpaper, while you carry on working.">Nimbo показывает прогноз и пускает поверх обоев снег, дождь, листья или северное сияние. А вы спокойно работаете дальше.</p>
+<div class="row">
+<button class="btn big" data-dl="win" data-en="Download for Windows">Скачать для Windows</button>
+<button class="btn alt" data-dl="mac" data-en="macOS — coming soon">macOS — скоро</button>
+</div>
+<p style="margin:14px auto 0;font-size:.95rem" data-en="Free. No card, no account.">Бесплатно. Без карты и регистрации.</p>
+
+<div class="desk" data-w="snow">
+<div class="cloud"></div><div class="cloud"></div>
+<div class="moon" aria-hidden="true"></div>
+<svg class="land" viewBox="0 0 1000 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+<path class="far" d="M0 120Q180 40 390 110T760 95T1000 80V220H0Z"/>
+<path class="near" d="M0 165Q220 105 470 155T1000 140V220H0Z"/>
+<path fill="#3b2f55" d="M390 112h80v48h-80z"/><path fill="#6b4672" d="M380 116l50-40 50 40z"/>
+<path fill="#ffd166" d="M402 126h18v18h-18zM440 126h18v18h-18z"/>
+<path fill="#23414a" d="M520 90l24 40h-12l22 36h-68l22-36h-12zM330 112l18 30h-9l17 28h-52l17-28h-9z"/>
+</svg>
+<canvas aria-hidden="true"></canvas>
+<div class="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="widget" aria-live="polite"><small data-en="Your city, sample forecast">Ваш город, пример прогноза</small><b id="temp">−4°</b><span id="cond">Тихий снегопад</span></div>
+<div class="tabs">
+<button data-s="sunny" aria-pressed="false" data-en="☀️ Sunny">☀️ Солнце</button>
+<button data-s="rain" aria-pressed="false" data-en="🌧 Rain">🌧 Дождь</button>
+<button data-s="snow" aria-pressed="true" data-en="❄️ Snow">❄️ Снег</button>
+<button data-s="night" aria-pressed="false" data-en="🌙 Cozy night">🌙 Уютный вечер</button>
+</div>
+</div>
+</div>
+
+<section id="features" class="wrap">
+<h2 data-en="Small things that make the screen feel like home">Мелочи, с которыми экран становится домашним</h2>
+<div class="grid">
+<article class="card"><div class="ico">🌤</div><h3 data-en="Live weather">Погода в реальном времени</h3><p data-en="Current conditions and forecast from Open-Meteo, next to a clock and holiday countdown.">Текущая погода и прогноз по данным Open-Meteo, рядом часы и отсчёт до праздника.</p></article>
+<article class="card"><div class="ico">🎄</div><h3 data-en="Seasonal effects">Эффекты по сезону</h3><p data-en="Snow, rain, leaves, petals, sparks, aurora, garlands, a Christmas tree and winter wallpapers.">Снег, дождь, листья, лепестки, искры, сияние, гирлянды, ёлка и зимние обои.</p></article>
+<article class="card"><div class="ico">⏱</div><h3 data-en="Ready in a minute">Настройка за минуту</h3><p data-en="Pick an effect and colours in one panel. Pause or quit from the tray icon.">Выберите эффект и цвета в одной панели. Пауза и выход — в значке возле часов.</p></article>
+<article class="card"><div class="ico">🔋</div><h3 data-en="Easy on resources">Бережёт ресурсы</h3><p data-en="Nimbo notices full-screen apps and battery power, so effects stay out of the way.">Nimbo замечает полноэкранные программы и работу от батареи, чтобы эффекты не мешали.</p></article>
+<article class="card"><div class="ico">🎨</div><h3 data-en="Yours to tune">Настройка под себя</h3><p data-en="Choose effects, garland colours, widgets and your own name in lights.">Выбирайте эффекты, цвета гирлянды, виджеты и своё имя из огоньков.</p></article>
+</div>
+</section>
+
+<section class="wrap">
+<h2 data-en="Something is always happening">На экране всегда что-то происходит</h2>
+<div class="gal">
+<article><div style="--g:linear-gradient(#27346b,#8d9ddb)">🎄</div><h3 data-en="Garlands and a tree">Гирлянды и ёлка</h3><p data-en="Lights glow while a tree waits below.">Огоньки мерцают, а внизу стоит нарядная ёлка.</p></article>
+<article><div style="--g:linear-gradient(#4b5da8,#dbe4ff)">⛄</div><h3 data-en="Snow games">Игры со снегом</h3><p data-en="Roll the snow that has piled up.">Катайте снег, который успел нападать.</p></article>
+<article><div style="--g:linear-gradient(#63406f,#f0a56b)">🍁</div><h3 data-en="Autumn leaves">Осенние листья</h3><p data-en="Warm colours drift across the screen.">Тёплые краски кружатся по экрану.</p></article>
+<article><div style="--g:linear-gradient(#7787cf,#f6c3d6)">🌸</div><h3 data-en="Sakura">Сакура</h3><p data-en="Petals for a spring mood.">Лепестки для весеннего настроения.</p></article>
+<article><div style="--g:linear-gradient(#0d1535,#2f8a80)">🌌</div><h3 data-en="Northern lights">Северное сияние</h3><p data-en="Ribbons of light at the top of the screen.">Ленты света над верхним краем экрана.</p></article>
+<article><div style="--g:linear-gradient(#4a2c4f,#c4667a)">🎁</div><h3 data-en="Gifts and helpers">Подарки и эльфы</h3><p data-en="Little guests drop by now and then.">Время от времени заглядывают маленькие гости.</p></article>
+</div>
+</section>
+
+<section class="wrap">
+<div class="night">
+<h2 data-en="Light it your way">Зажгите по-своему</h2>
+<div class="name" id="glow" aria-live="polite">Nimbo ♥</div>
+<input id="name" maxlength="12" placeholder="Ваше имя / Your name" aria-label="Ваше имя / Your name">
+<div class="row">
+<button data-c="#ff5a5f,#3ddc84,#5aa8ff" data-en="Classic">Классика</button>
+<button data-c="#ffe3a3,#ffd166,#fff0c9" data-en="Warm white">Тёплый белый</button>
+<button data-c="#ff5a5f,#ffc247,#ff8a5c" data-en="Red and gold">Красно-золотые</button>
+<button data-c="#9fdcff,#d6f0ff,#6fb6ff" data-en="Icy blue">Ледяные</button>
+<button data-c="#ff9ab5,#ffd1dd,#ff6f9c" data-en="Pink">Розовые</button>
+</div>
+</div>
+</section>
+
+<section id="setup" class="wrap">
+<h2 data-en="Up and running in a minute">От скачивания до запуска за минуту</h2>
+<ol class="grid">
+<li class="card"><h3 data-en="Download">Скачайте</h3><p data-en="Get the Nimbo.exe file for Windows (about 21 MB).">Загрузите файл Nimbo.exe для Windows (около 21 МБ).</p></li>
+<li class="card"><h3 data-en="Open">Запустите</h3><p data-en="Double-click it. There is nothing else to install.">Дважды щёлкните по нему. Больше ничего устанавливать не нужно.</p></li>
+<li class="card"><h3 data-en="Make it yours">Настройте под себя</h3><p data-en="Choose your weather, widgets and lights.">Выберите погоду, виджеты и огоньки.</p></li>
+</ol>
+</section>
+
+<section id="pricing" class="wrap">
+<div class="card free">
+<h2 data-en="All of Nimbo is free">Весь Nimbo бесплатный</h2>
+<ul class="row"><li data-en="Weather and clock">Погода и часы</li><li data-en="All seasonal effects">Все сезонные эффекты</li><li data-en="Garlands, wallpapers and snow games">Гирлянды, обои и игры со снегом</li></ul>
+<button class="btn" data-dl="win" data-en="Download free">Скачать бесплатно</button>
+</div>
+</section>
+
+<section id="faq" class="wrap faq">
+<h2 data-en="Questions">Частые вопросы</h2>
+<details><summary data-en="How do I install Nimbo?">Как установить Nimbo?</summary><p data-en="Download Nimbo.exe and double-click it. No installer is needed.">Скачайте Nimbo.exe и запустите двойным щелчком. Установщик не нужен.</p></details>
+<details><summary data-en="Does it work on macOS and Windows?">Работает ли на macOS и Windows?</summary><p data-en="It runs on 64-bit Windows. A macOS version is not available yet.">Приложение работает на 64-разрядной Windows. Версии для macOS пока нет.</p></details>
+<details><summary data-en="Windows shows a warning. What now?">Windows показывает предупреждение. Что делать?</summary><p data-en="If you got the file from this site, choose More info, then Run anyway.">Если файл скачан с этого сайта, нажмите «Подробнее», затем «Выполнить в любом случае».</p></details>
+<details><summary data-en="What can I customise?">Что можно настроить?</summary><p data-en="Weather effects, garland colours, widgets and your name in lights.">Эффекты погоды, цвета гирлянды, виджеты и имя из огоньков.</p></details>
+<details><summary data-en="Will it slow my computer down?">Будет ли тормозить компьютер?</summary><p data-en="It is designed to stay light and notices full-screen apps and battery power. You can pause it any time.">Приложение замечает полноэкранные программы и работу от батареи. Его можно поставить на паузу в любой момент.</p></details>
+<details><summary data-en="Billing and refunds">Оплата и возвраты</summary><p data-en="Nimbo is free, so nothing is charged and there is nothing to refund.">Nimbo бесплатный: деньги не списываются, и возвращать нечего.</p></details>
+<details><summary data-en="How do I close it?">Как его закрыть?</summary><p data-en="Use Quit in the settings or tray icon, or press Esc in the panel.">Нажмите «Выйти» в настройках или значке трея, либо Esc в панели.</p></details>
+<details><summary data-en="Is it really free?">Это правда бесплатно?</summary><p data-en="Yes. There is no paid version and no card is needed.">Да. Платной версии нет, карта не нужна.</p></details>
+</section>
+<section class="wrap"><div class="cta">
+<div aria-hidden="true">🏡🎄⛄</div>
+<h2 data-en="Let the snow in">Впустите снег домой</h2>
+<button class="btn big" data-dl="win" data-en="Download for Windows">Скачать для Windows</button>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+<div class="row">
+<button data-doc="account" data-en="Account">Аккаунт</button>
+<a href="#setup" data-en="Installation help">Помощь с установкой</a>
+<button data-doc="refund" data-en="Refunds">Возвраты</button>
+<button data-doc="privacy" data-en="Privacy">Конфиденциальность</button>
+<button data-doc="terms" data-en="Terms">Условия использования</button>
+<a href="mailto:support@nimbo.example">support@nimbo.example</a>
+</div>
+<p>© 2026 Nimbo</p>
+</div></footer>
+<dialog><h3></h3><p></p><form method="dialog"><button class="btn">OK</button></form></dialog>
+<div id="toast" role="status"></div>
+<canvas id="snow" aria-hidden="true"></canvas>
+<button id="snowbtn" aria-pressed="true" aria-label="Snow on/off">❄️</button>
+
+<script>
+// Вставьте сюда настоящую ссылку на скачивание
+const LINKS={win:'Nimbo.exe',mac:''};
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+let lang='ru',kind='snow';
+const W={snow:['−4°','Тихий снегопад','Quiet snowfall','Тихий снігопад'],rain:['+9°','Тёплый дождь','Soft rain','Теплий дощ'],sunny:['+21°','Ясный день','Clear and sunny','Ясний день'],night:['+6°','Уютный вечер','Cozy night','Затишний вечір']};
+const N={ru:0,en:1,uk:2};
+const UK={'Let the snow in':'Впустіть сніг додому','All of Nimbo is free':'Весь Nimbo безкоштовний','Free':'Безкоштовно','Features':'Можливості','How it works':'Як це працює','Pricing':'Тарифи','FAQ':'Питання','Download':'Завантажити','A cosy sky, right on your desktop':'Затишна погода просто на робочому столі','Nimbo shows the forecast and adds snow, rain, leaves or northern lights over your wallpaper, while you carry on working.':'Nimbo показує прогноз і додає поверх шпалер сніг, дощ, листя чи північне сяйво, поки ви працюєте.','Download for Windows':'Завантажити для Windows','macOS — coming soon':'macOS — скоро','Free. No card, no account.':'Безкоштовно. Без картки й реєстрації.','Your city, sample forecast':'Ваше місто, приклад прогнозу','☀️ Sunny':'☀️ Сонце','🌧 Rain':'🌧 Дощ','❄️ Snow':'❄️ Сніг','🌙 Cozy night':'🌙 Затишний вечір','Small things that make the screen feel like home':'Дрібниці, з якими екран стає домашнім','Live weather':'Жива погода','Current conditions and forecast from Open-Meteo, next to a clock and holiday countdown.':'Погода й прогноз від Open-Meteo, поруч годинник і відлік до свята.','Seasonal effects':'Сезонні ефекти','Snow, rain, leaves, petals, sparks, aurora, garlands, a Christmas tree and winter wallpapers.':'Сніг, дощ, листя, пелюстки, іскри, сяйво, гірлянди, ялинка й зимові шпалери.','Ready in a minute':'Готово за хвилину','Pick an effect and colours in one panel. Pause or quit from the tray icon.':'Ефект і кольори обираються в одній панелі. Пауза й вихід у значку біля годинника.','Easy on resources':'Береже ресурси','Nimbo notices full-screen apps and battery power, so effects stay out of the way.':'Nimbo помічає повноекранні програми й роботу від батареї, щоб ефекти не заважали.','Yours to tune':'Під ваш смак','Choose effects, garland colours, widgets and your own name in lights.':'Обирайте ефекти, кольори гірлянди, віджети та імʼя з вогників.','Something is always happening':'На екрані завжди щось відбувається','Garlands and a tree':'Гірлянди та ялинка','Lights glow while a tree waits below.':'Вогники мерехтять, а внизу стоїть ялинка.','Snow games':'Ігри зі снігом','Roll the snow that has piled up.':'Котіть сніг, що назбирався.','Autumn leaves':'Осіннє листя','Warm colours drift across the screen.':'Теплі барви кружляють екраном.','Sakura':'Сакура','Petals for a spring mood.':'Пелюстки для весняного настрою.','Northern lights':'Північне сяйво','Ribbons of light at the top of the screen.':'Стрічки світла вгорі екрана.','Gifts and helpers':'Подарунки та ельфи','Little guests drop by now and then.':'Час від часу заглядають маленькі гості.','Light it your way':'Засвітіть по-своєму','Classic':'Класичні','Warm white':'Теплий білий','Red and gold':'Червоно-золоті','Icy blue':'Крижані','Pink':'Рожеві','Up and running in a minute':'Запуск за хвилину','Get the Nimbo.exe file for Windows (about 21 MB).':'Завантажте файл Nimbo.exe для Windows (близько 21 МБ).','Open':'Запустіть','Double-click it. There is nothing else to install.':'Двічі клацніть по ньому. Більше нічого встановлювати не треба.','Make it yours':'Налаштуйте','Choose your weather, widgets and lights.':'Оберіть погоду, віджети та вогники.','Simple pricing':'Прості тарифи','Free — $0':'Безкоштовно — $0','Weather and clock':'Погода й годинник','All seasonal effects':'Усі сезонні ефекти','Garlands, wallpapers and snow games':'Гірлянди, шпалери та ігри зі снігом','Download free':'Завантажити безкоштовно','Pro — price to be decided':'Pro — ціну не визначено','Not on sale. Everything available today is free.':'Не продається. Усе, що є сьогодні, безкоштовне.','Extra scene packs (idea)':'Нові набори сцен (ідея)','Ambient sounds (idea)':'Атмосферні звуки (ідея)','Not available yet':'Поки недоступно','Questions':'Часті питання','How do I install Nimbo?':'Як встановити Nimbo?','Download Nimbo.exe and double-click it. No installer is needed.':'Завантажте Nimbo.exe і запустіть подвійним клацанням. Інсталятор не потрібен.','Does it work on macOS and Windows?':'Чи працює на macOS і Windows?','It runs on 64-bit Windows. A macOS version is not available yet.':'Працює на 64-розрядній Windows. Версії для macOS поки немає.','Windows shows a warning. What now?':'Windows показує попередження. Що робити?','If you got the file from this site, choose More info, then Run anyway.':'Якщо файл із цього сайту, натисніть «Докладніше», потім «Усе одно запустити».','What can I customise?':'Що можна налаштувати?','Weather effects, garland colours, widgets and your name in lights.':'Ефекти погоди, кольори гірлянди, віджети та імʼя з вогників.','Will it slow my computer down?':'Чи гальмуватиме компʼютер?','It is designed to stay light and notices full-screen apps and battery power. You can pause it any time.':'Застосунок помічає повноекранні програми й роботу від батареї. Його можна будь-коли призупинити.','Billing and refunds':'Оплата й повернення','Nimbo is free, so nothing is charged and there is nothing to refund.':'Nimbo безкоштовний: гроші не списуються, тож повертати нічого.','How do I close it?':'Як закрити?','Use Quit in the settings or tray icon, or press Esc in the panel.':'Натисніть «Вийти» в налаштуваннях чи значку, або Esc у панелі.','Is it really free?':'Це справді безкоштовно?','Yes. There is no paid version and no card is needed.':'Так. Платної версії немає, картка не потрібна.','Account':'Акаунт','Installation help':'Допомога зі встановленням','Refunds':'Повернення','Privacy':'Конфіденційність','Terms':'Умови'};
+const DOCS={privacy:[['Конфиденциальность','Черновик: для прогноза приложение передаёт местоположение погодному сервису. Замените этот текст полной политикой.'],['Privacy','Draft: the app sends your location to the weather service. Replace with the full policy.'],['Конфіденційність','Чернетка: застосунок передає місцеположення погодному сервісу. Замініть повною політикою.']],
+account:[['Аккаунт','Аккаунт не нужен: приложение бесплатное.'],['Account','No account needed: the app is free.'],['Акаунт','Акаунт не потрібен: застосунок безкоштовний.']],
+refund:[['Возвраты','Приложение бесплатное, платежей нет.'],['Refunds','The app is free, so there are no payments.'],['Повернення','Застосунок безкоштовний, платежів немає.']],
+terms:[['Условия использования','Черновик: здесь будет лицензионное соглашение.'],['Terms','Draft: the licence agreement goes here.'],['Умови','Чернетка: тут буде ліцензійна угода.']]};
+function weather(){$('#temp').textContent=W[kind][0];$('#cond').textContent=W[kind][N[lang]+1]}
+function setLang(l){lang=l;document.documentElement.lang=l;
+$$('[data-en]').forEach(e=>{e.dataset.ru??=e.textContent;e.textContent=l==='uk'?UK[e.dataset.en]??e.dataset.en:e.dataset[l]});
+$('#lang').value=l;weather();try{localStorage.lang=l}catch{}}
+$('#lang').onchange=e=>setLang(e.target.value);
+let timer;
+$$('[data-dl]').forEach(b=>b.onclick=()=>{const u=LINKS[b.dataset.dl];if(u){location.href=u;return}
+$('#toast').textContent=['Эта ссылка скоро появится','This link is coming soon','Це посилання скоро зʼявиться'][N[lang]];clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',2500)});
+$$('[data-doc]').forEach(b=>b.onclick=()=>{const [t,x]=DOCS[b.dataset.doc][N[lang]];$('dialog h3').textContent=t;$('dialog p').textContent=x;$('dialog').showModal()});
+
+const c=$('canvas'),g=c.getContext('2d'),desk=$('.desk'),box=$('.widget');
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let p=[],pile=[],t=0,seen=true;
+function reset(){const d=devicePixelRatio||1;c.width=c.clientWidth*d;c.height=c.clientHeight*d;g.setTransform(d,0,0,d,0,0);
+pile=Array(Math.ceil(box.offsetWidth/5)).fill(0);
+p=Array.from({length:kind==='aurora'?60:kind==='rain'?150:90},()=>({x:Math.random()*c.clientWidth,y:Math.random()*c.clientHeight,r:1.5+Math.random()*3,v:.4+Math.random(),a:Math.random()*6}));draw()}
+function draw(){const w=c.clientWidth,h=c.clientHeight,bx=box.offsetLeft,by=box.offsetTop;g.clearRect(0,0,w,h);t+=.01;
+if(kind==='aurora')for(let k=0;k<3;k++)for(let x=0;x<w;x+=8){g.fillStyle=['#5cf2b02a','#7ad7ff22','#b48cff22'][k];g.fillRect(x,50+k*35+Math.sin(x/110+t*2+k*2)*30,8,90+Math.sin(x/47+t*3)*30)}
+for(const o of p){
+if(!still){o.y+=o.v*({rain:9,sunny:-.2,night:-.3}[kind]??1);o.x+=kind==='rain'?-1:Math.sin(t*2+o.a)*.7;if(o.y<-10)o.y=h}
+if(kind==='snow'){const i=Math.floor((o.x-bx)/5);
+if(i>=0&&i<pile.length&&o.y>=by-pile[i]&&o.y<by-pile[i]+4){if(pile[i]<14)pile[i]+=1.2;o.y=-5}}
+if(o.y>h){o.y=-10;o.x=Math.random()*w}
+g.beginPath();
+if(kind==='rain'){g.strokeStyle='#dff1ffaa';g.moveTo(o.x,o.y);g.lineTo(o.x-2,o.y+14);g.stroke();continue}
+if(kind==='leaves'||kind==='petals'){g.fillStyle=kind==='petals'?'#ffd6e3':o.r>3?'#e8890c':'#b9502a';g.ellipse(o.x,o.y,o.r*2,o.r,o.a+t*2,0,7)}
+else{g.fillStyle={sunny:'#fff2b0aa',night:'#ffc96b'}[kind]||'#fff';g.arc(o.x,o.y,o.r*(kind==='snow'?.8:.6),0,7)}
+g.fill()}
+if(kind==='snow'){g.fillStyle='#fff';pile.forEach((n,i)=>{if(n&&i>3&&i<pile.length-4){g.beginPath();g.ellipse(bx+i*5,by,5,n*.7,0,Math.PI,0);g.fill()}})}}
+function loop(){if(seen&&!still)draw();requestAnimationFrame(loop)}
+$$('[data-s]').forEach(b=>b.onclick=()=>{kind=desk.dataset.w=b.dataset.s;$$('[data-s]').forEach(x=>x.setAttribute('aria-pressed',x===b));weather();reset()});
+new IntersectionObserver(e=>seen=e[0].isIntersecting).observe(desk);
+new ResizeObserver(reset).observe(desk);
+let saved='en';try{saved=localStorage.lang||'en'}catch{}
+setLang(saved in N?saved:'en');
+loop();
+const sc=$('#snow'),sg=sc.getContext('2d');let flakes=[],snowOn=!still;
+function snowSize(){const d=devicePixelRatio||1;sc.width=innerWidth*d;sc.height=innerHeight*d;sg.setTransform(d,0,0,d,0,0);
+flakes=Array.from({length:Math.min(150,innerWidth/8|0)},()=>({x:Math.random()*innerWidth,y:Math.random()*innerHeight,r:1+Math.random()*3,a:Math.random()*6}))}
+function fall(now){sg.clearRect(0,0,innerWidth,innerHeight);if(snowOn){sg.fillStyle='#fff';sg.strokeStyle='#8ea3e0aa';
+for(const f of flakes){f.y+=.3+f.r*.25;f.x+=Math.sin(now/1400+f.a)*.4;if(f.y>innerHeight){f.y=-6;f.x=Math.random()*innerWidth}
+sg.beginPath();sg.arc(f.x,f.y,f.r,0,7);sg.fill();sg.stroke()}}requestAnimationFrame(fall)}
+$('#snowbtn').setAttribute('aria-pressed',snowOn);$('#snowbtn').onclick=e=>{snowOn=!snowOn;e.currentTarget.setAttribute('aria-pressed',snowOn)};
+addEventListener('resize',snowSize);snowSize();requestAnimationFrame(fall);
+$('#name').oninput=e=>$('#glow').textContent=e.target.value.replace('<3','♥')||'Nimbo ♥';
+$$('[data-c]').forEach(b=>b.onclick=()=>{b.dataset.c.split(',').forEach((v,i)=>document.body.style.setProperty('--l'+(i+1),v));$$('[data-c]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+</script>
+</body>
+</html>
