@@ -65,6 +65,11 @@ PLOW_TAG = "plow"
 FOX_TAG = "fox"
 FOX_S = 1.15            # розмір лисиці
 FOX_SPEED = 10.0         # px за кадр
+FOX_SLEEP_AFTER = 25.0    # секунд без руху курсора, і лисиця засинає
+IDLE_FROST_AFTER = 180.0   # секунд без вводу, і екран вкривається інієм
+IDLE_FROST_GROW = 70.0     # за скільки секунд іній наростає повністю
+IDLE_FROST_MELT = 2.0      # за скільки секунд іній тане після руху чи звуку
+IDLE_ECO_AFTER = 90.0     # секунд без руху курсора: у режимі «Економія» кадри рідшають
 PLOW_SPEED = 5.0         # px за кадр
 PLOW_PAUSE = 420         # кадрів (~13 с) між заїздами машини
 THROW_SPEED = 1500       # px/с: швидше — куля летить і розбивається об екран
@@ -1090,6 +1095,109 @@ def foreground_fullscreen(skip=()):
         return False
 
 
+def input_idle_seconds():
+    """Скільки секунд у Windows не було жодного вводу (миша чи клавіатура) або None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        class LastInput(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+        li = LastInput()
+        li.cbSize = ctypes.sizeof(li)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
+            return None
+        tick = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+        return ((tick - li.dwTime) & 0xFFFFFFFF) / 1000.0
+    except Exception:
+        return None
+
+
+class _Guid(ctypes.Structure):
+    _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort),
+                ("Data3", ctypes.c_ushort), ("Data4", ctypes.c_ubyte * 8)]
+
+
+def _make_guid(text):
+    import uuid
+    u = uuid.UUID(text)
+    g = _Guid()
+    g.Data1, g.Data2, g.Data3 = u.time_low, u.time_mid, u.time_hi_version
+    g.Data4 = (ctypes.c_ubyte * 8)(*u.bytes[8:])
+    return g
+
+
+def _com_call(obj, index, argtypes, *args):
+    """Виклик методу COM-інтерфейсу за номером у vtable (без comtypes)."""
+    vtbl = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+    fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)(vtbl[index])
+    return fn(obj, *args)
+
+
+class AudioMeter:
+    """Піковий рівень звуку на виході за замовчуванням: чутно будь-яку програму
+    (відео, музика, дзвінок). peak() → 0..1 або None, якщо дізнатися не вдалось."""
+
+    def __init__(self):
+        self.meter = None
+        self.made = 0.0
+        self.dead = sys.platform != "win32"
+
+    def _release(self, obj):
+        try:
+            if obj and obj.value:
+                _com_call(obj, 2, ())
+        except Exception:
+            pass
+
+    def _make(self):
+        ole = ctypes.windll.ole32
+        ole.CoInitialize(None)
+        enum = ctypes.c_void_p()
+        hr = ole.CoCreateInstance(ctypes.byref(_make_guid("BCDE0395-E52F-467C-8E3D-C4579291692E")), None, 23,
+                                  ctypes.byref(_make_guid("A95664D2-9614-4F35-A746-DE8DB63617E6")),
+                                  ctypes.byref(enum))
+        if hr != 0 or not enum.value:
+            raise OSError("MMDeviceEnumerator")
+        dev = ctypes.c_void_p()
+        try:
+            # GetDefaultAudioEndpoint(eRender=0, eConsole=0)
+            if _com_call(enum, 4, (ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)),
+                         0, 0, ctypes.byref(dev)) != 0 or not dev.value:
+                raise OSError("endpoint")
+            meter = ctypes.c_void_p()
+            iid = _make_guid("C02216F6-8C67-4B5B-9D00-D008E73E0064")
+            # Activate(IAudioMeterInformation, CLSCTX_ALL)
+            if _com_call(dev, 3, (ctypes.POINTER(_Guid), ctypes.c_ulong, ctypes.c_void_p,
+                                  ctypes.POINTER(ctypes.c_void_p)),
+                         ctypes.byref(iid), 23, None, ctypes.byref(meter)) != 0 or not meter.value:
+                raise OSError("meter")
+        finally:
+            self._release(dev)
+            self._release(enum)
+        return meter
+
+    def peak(self):
+        if self.dead:
+            return None
+        try:
+            now = time.monotonic()
+            if self.meter is None or now - self.made > 60:      # пристрій за замовчуванням міг змінитись
+                old, self.meter = self.meter, None
+                self._release(old)
+                self.meter = self._make()
+                self.made = now
+            v = ctypes.c_float()
+            if _com_call(self.meter, 3, (ctypes.POINTER(ctypes.c_float),), ctypes.byref(v)) != 0:
+                self._release(self.meter)
+                self.meter = None
+                return None
+            return float(v.value)
+        except Exception:
+            self.meter = None
+            self.made = time.monotonic() + 300         # не мучимо систему, якщо COM недоступний
+            return None
+
+
 def on_battery():
     """Ноутбук працює від акумулятора."""
     if sys.platform != "win32":
@@ -1921,15 +2029,76 @@ def fetch_forecast(city):
         "latitude": p["latitude"], "longitude": p["longitude"],
         "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
         "daily": "weather_code,temperature_2m_max,temperature_2m_min",
+        "hourly": "temperature_2m,precipitation_probability,weather_code",
         "timezone": "auto", "forecast_days": 4, "wind_speed_unit": "ms"}))
     cur, d = w["current"], w["daily"]
     days = []
     for i, day in enumerate(d["time"]):
         days.append((datetime.date.fromisoformat(day), d["weather_code"][i],
                      d["temperature_2m_max"][i], d["temperature_2m_min"][i]))
+    hours = []                                       # найближчі 24 години для графіка й попереджень
+    try:
+        h = w.get("hourly") or {}
+        now_t = datetime.datetime.fromisoformat(cur["time"]).replace(minute=0, second=0, microsecond=0)
+        for i, ts in enumerate(h.get("time", [])):
+            dt = datetime.datetime.fromisoformat(ts)
+            if dt < now_t:
+                continue
+            t_ = h["temperature_2m"][i]
+            if t_ is None:
+                continue
+            pop = (h.get("precipitation_probability") or [None] * (i + 1))[i]
+            code = (h.get("weather_code") or [0] * (i + 1))[i]
+            hours.append((dt, t_, pop, code or 0))
+            if len(hours) >= 24:
+                break
+    except Exception:
+        hours = []
     return {"place": p.get("name") or city, "temp": cur["temperature_2m"],
             "feels": cur["apparent_temperature"], "code": cur["weather_code"],
-            "wind": cur["wind_speed_10m"], "days": days}
+            "wind": cur["wind_speed_10m"], "days": days, "hours": hours}
+
+
+RAIN_CODES = (51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82)
+SNOW_CODES = (71, 73, 75, 77, 85, 86)
+
+
+def forecast_alerts(fc, lang="uk"):
+    """Попередження на найближчі години: [(ключ, текст)]. Дощ, сніг, гроза, ожеледиця, сильний мороз."""
+    out = []
+    hrs = (fc or {}).get("hours") or []
+    if len(hrs) < 2:
+        return out
+    uk = lang == "uk"
+    cur = int(fc.get("code") or 0)
+
+    def first(codes, upto, start=1):
+        for i in range(start, min(len(hrs), upto + 1)):
+            if int(hrs[i][3]) in codes:
+                return i
+        return None
+
+    if cur < 95:
+        i = first(range(95, 100), 6)
+        if i is not None:
+            out.append(("storm", ("Гроза через %d год" if uk else "Thunderstorm in %d h") % i))
+    if cur not in RAIN_CODES and cur < 95:
+        i = first(RAIN_CODES, 6)
+        if i is not None:
+            out.append(("rain", ("Дощ через %d год" if uk else "Rain in %d h") % i))
+    if cur not in SNOW_CODES:
+        i = first(SNOW_CODES, 6)
+        if i is not None:
+            out.append(("snow", ("Сніг через %d год" if uk else "Snow in %d h") % i))
+    for i in range(0, min(len(hrs), 13)):          # ожеледиця: крижаний дощ або дощ біля 0°
+        c, t_ = int(hrs[i][3]), float(hrs[i][1])
+        if c in (56, 57, 66, 67) or (c in RAIN_CODES and -1.0 <= t_ <= 1.0):
+            out.append(("ice", ("Ожеледиця о %02d:00" if uk else "Icing at %02d:00") % hrs[i][0].hour))
+            break
+    cold = min(float(h[1]) for h in hrs[:13])
+    if cold <= -15:
+        out.append(("frost", ("Сильний мороз до %d°" if uk else "Hard frost down to %d°") % round(cold)))
+    return out[:3]
 
 
 _DATA_DIR = None
@@ -3986,6 +4155,13 @@ class SnowApp:
         self._fc_result = None
         self._fc_busy = False
         self._fc_next = 0.0
+        self._fc_idx = 0                          # яке з перелічених міст показуємо
+        self._fc_cache = {}                       # місто → (дані, час)
+        self._fc_city = ""
+        self._fc_alerted = set()                  # про що вже сповістили
+        self._storm = False                       # гроза: час від часу б'є блискавка
+        self._wx_base_theme = None                # тема до того, як її змінила погода
+        self.weather_sync = tk.BooleanVar(value=False)
         self.clock_win = None
         self.clock_cv = None
         self.clock_hwnd = None
@@ -4273,24 +4449,49 @@ class SnowApp:
                 return True
         return False
 
-    def occlude(self, mask_tag, items_tag, above):
+    def occlude(self, mask_tag, items_tag, above, top_pad=0, box=None, grid=0):
         """Вікна програм лягають ПОВЕРХ об'єкта (він «позаду»): частини вікон над ним заливаємо
         прозорим кольором оверлея, і крізь них видно саме вікно. Об'єкт не зникає, а лише
-        ховається за вікном там, де воно його перекриває."""
+        ховається за вікном там, де воно його перекриває.
+        top_pad — на скільки px опустити верхній край вікна для маски (щоб істота, що стоїть
+        на краю вікна, не відрізалась по лапах).
+        box — готовий прямокутник об'єкта (без дорогого cv.bbox по сотнях елементів);
+        grid — округлити його назовні до сітки, щоб маска не перебудовувалась щокадру.
+        Маска перебудовується лише коли змінилась область або список вікон, а в інші кадри
+        її лише піднімають над об'єктом — це майже безкоштовно для ЦП."""
         cv = self.canvas
-        cv.delete(mask_tag)
-        if not self.wins:
+        occ = self.__dict__.setdefault("_occ", {})
+        if not self.wins or self.over_apps.get():
+            if occ.pop(mask_tag, None) is not None:
+                cv.delete(mask_tag)
             return
-        box = cv.bbox(*items_tag) if isinstance(items_tag, tuple) else cv.bbox(items_tag)
+        if box is None:
+            box = cv.bbox(*items_tag) if isinstance(items_tag, tuple) else cv.bbox(items_tag)
         if not box:
+            if occ.pop(mask_tag, None) is not None:
+                cv.delete(mask_tag)
             return
         x0, y0, x1, y1 = box
+        if grid:
+            x0, y0 = math.floor(x0 / grid) * grid, math.floor(y0 / grid) * grid
+            x1, y1 = math.ceil(x1 / grid) * grid, math.ceil(y1 / grid) * grid
+        key = (x0, y0, x1, y1, top_pad)
+        st = occ.get(mask_tag)
+        if st and st[0] == key and st[1] is self.wins:
+            if not st[2]:
+                return                              # вікна не перекривають — маска не потрібна
+            if cv.find_withtag(mask_tag):
+                cv.tag_raise(mask_tag, above)       # лише тримаємо маску над об'єктом
+                return
+        cv.delete(mask_tag)
         made = False
         for (_, l, t, r, b) in self.wins:
+            t += top_pad
             a, c, d, e = max(l, x0), max(t, y0), min(r, x1), min(b, y1)
             if a < d and c < e:
                 cv.create_rectangle(a, c, d, e, fill=KEY, outline="", tags=(mask_tag,))
                 made = True
+        occ[mask_tag] = (key, self.wins, made)
         if made:
             cv.tag_raise(mask_tag, above)
 
@@ -6275,6 +6476,12 @@ class SnowApp:
         self.ui_entry(r, self.forecast_city, width=14).pack(side="left")
         self.ui_button(r, "Оновити", lambda: self.forecast_refresh(manual=True),
                        accent=True).pack(side="left", padx=(6, 0))
+        self.ui_button(self.ui_row(g2, "Кілька міст",
+                                   "Через кому: «Київ, Львів». Подвійний клік по картці — наступне місто"),
+                       "Наступне місто", self.forecast_next_city).pack()
+        self.ui_switch(self.ui_row(g2, "Ефекти за погодою",
+                                   "Сніг, дощ чи гроза з блискавками на екрані — як за вікном"),
+                       self.weather_sync, self.apply_weather_sync).pack()
         self.ui_chips(self.ui_row(g2, "Розмір"), SIZE_CHIPS,
                       get=self.forecast_size.get, put=self.forecast_size.set,
                       watch=(self.forecast_size,)).pack()
@@ -6428,7 +6635,9 @@ class SnowApp:
             xr = x1 - pad
             cv.create_text(xr, cy - px(11), text=desc[:1].upper() + desc[1:], anchor="e",
                            fill=fg, font=("Segoe UI Semibold", -px(16)))
-            cv.create_text(xr, cy + px(11), text=str(fc.get("place", "")), anchor="e",
+            ncity = len(self.forecast_cities())
+            place_txt = str(fc.get("place", "")) + (f"  ·  {self._fc_idx % ncity + 1}/{ncity}" if ncity > 1 else "")
+            cv.create_text(xr, cy + px(11), text=place_txt, anchor="e",
                            fill=dim, font=("Segoe UI", -px(12)))
             y = cy + px(42)
             # «пігулки»: відчувається і вітер
@@ -6450,6 +6659,52 @@ class SnowApp:
                     cv.create_text(xp + pw / 2, y + ph / 2, text=t_, fill=fg, font=f_p)
                     xp += pw + px(8)
                 y += ph + px(12)
+            # попередження: дощ, сніг, гроза, ожеледиця
+            alerts = forecast_alerts(fc, lang)
+            if alerts:
+                f_p = ("Segoe UI Semibold", -px(12))
+                fm = tkfont.Font(root=cv, font=f_p)
+                ph, xp = px(26), x0 + pad
+                warn = mix_hex(FC_CARD_BG, "#ffb84d", 0.30)
+                for _k, t_ in alerts:
+                    pw = fm.measure("⚠ " + t_) + px(24)
+                    if xp + pw > x1 - pad and xp > x0 + pad:
+                        xp, y = x0 + pad, y + ph + px(6)
+                    cv.create_polygon(rr_points(xp, y, xp + pw, y + ph, ph / 2), fill=warn,
+                                      outline=mix_hex(line, "#ffb84d", 0.5))
+                    cv.create_text(xp + pw / 2, y + ph / 2, text="⚠ " + t_, fill="#ffe3b0", font=f_p)
+                    xp += pw + px(8)
+                y += ph + px(12)
+            # графік температури на найближчі 24 години
+            hrs = fc.get("hours") or []
+            if len(hrs) >= 6:
+                temps = [float(h_[1]) for h_ in hrs]
+                lo_t, hi_t = min(temps), max(temps)
+                span_t = max(2.0, hi_t - lo_t)
+                gx0, gx1 = x0 + pad + px(10), x1 - pad - px(10)
+                cv.create_text(x0 + pad, y, text="Найближчі 24 години" if lang == "uk" else "Next 24 hours",
+                               anchor="nw", fill=dim, font=("Segoe UI", -px(11)))
+                gy0, gy1 = y + px(30), y + px(30) + px(46)
+                n_ = len(hrs)
+                cv.create_line(gx0, gy1 + px(4), gx1, gy1 + px(4), fill=line)
+                pts = []
+                for i_, t_ in enumerate(temps):
+                    pts += [gx0 + (gx1 - gx0) * i_ / (n_ - 1),
+                            gy1 - (gy1 - gy0) * (t_ - lo_t) / span_t]
+                cv.create_line(*pts, fill=mix_hex("#7fc4ff", "#ffb84d", 0.5), width=max(2, px(2)),
+                               smooth=True, capstyle="round", joinstyle="round")
+                cv.create_oval(pts[0] - px(3), pts[1] - px(3), pts[0] + px(3), pts[1] + px(3),
+                               fill=fg, outline="")
+                ihi, ilo = temps.index(hi_t), temps.index(lo_t)
+                for i_, up in ((ihi, True), (ilo, False)):
+                    if not up and ilo == ihi:
+                        continue                              # усі значення однакові
+                    cv.create_text(pts[2 * i_], pts[2 * i_ + 1] + (-px(9) if up else px(10)),
+                                   text=fmt_temp(temps[i_]), fill=fg, font=("Segoe UI", -px(11)))
+                for i_ in range(0, n_, 6):
+                    cv.create_text(gx0 + (gx1 - gx0) * i_ / (n_ - 1), gy1 + px(13),
+                                   text="%02d" % hrs[i_][0].hour, fill=dim, font=("Segoe UI", -px(10)))
+                y = gy1 + px(28)
             # наступні дні: окремі плитки зі смужкою «мін — макс»
             today = datetime.date.today()
             days = [d for d in fc.get("days", []) if d[0] > today][:3]
@@ -6961,6 +7216,7 @@ class SnowApp:
                   self.clock_pos):
             self.trace_once(v, "self_forecast_redraw_force_True", lambda *a: self.forecast_redraw(force=True))
         self.bind_widget_drag("forecast")
+        cv.bind("<Double-Button-1>", lambda e: self.forecast_next_city(), add="+")
 
     def forecast_default_pos(self, w, h, k):
         """Стандартне місце прогнозу: під годинником (або там, де був би годинник)."""
@@ -6993,7 +7249,7 @@ class SnowApp:
             return
         lang = "uk" if self.clock_lang.get() == "uk" else "en"
         pinned = self.forecast_pinned.get()
-        sig = (id(self._fc), self._fc_busy, datetime.date.today(), lang,
+        sig = (id(self._fc), self._fc_idx, self._fc_busy, datetime.date.today(), lang,
                self.forecast_size.get(), self.clock_color.get(), pinned,
                self._clock_rect, self.clock_pos.get())
         if sig == self._forecast_sig and not force:
@@ -7835,10 +8091,12 @@ class SnowApp:
         if not self.forecast_on.get() and not manual:
             self.forecast_text.set("Вимкнено")
             return
-        city = self.forecast_city.get().strip()
-        if not city:
+        cities = self.forecast_cities()
+        if not cities:
             self.forecast_text.set("Вкажіть місто")
             return
+        city = cities[self._fc_idx % len(cities)]
+        self._fc_city = city
         self._fc_busy = True
         self.forecast_text.set("Оновлюю прогноз…")
 
@@ -7853,6 +8111,69 @@ class SnowApp:
         threading.Thread(target=work, daemon=True).start()
         self.root.after(300, self.forecast_poll)
 
+    def forecast_cities(self):
+        """Міста через кому чи крапку з комою: «Київ, Львів, Одеса»."""
+        return [c.strip() for c in re.split(r"[;,]", self.forecast_city.get()) if c.strip()]
+
+    def forecast_next_city(self):
+        """Наступне місто зі списку (подвійний клік по картці чи кнопка в налаштуваннях)."""
+        cities = self.forecast_cities()
+        if len(cities) < 2:
+            return
+        self._fc_idx = (self._fc_idx + 1) % len(cities)
+        city = cities[self._fc_idx]
+        hit = self._fc_cache.get(city.lower())
+        if hit and time.monotonic() - hit[1] < 20 * 60:
+            self._fc = hit[0]
+            self._fc_city = city
+            self.apply_weather_sync()
+            self.forecast_redraw(force=True)
+            self.clock_redraw(force=True)
+        else:
+            self._fc_busy = False
+            self.forecast_refresh(manual=True)
+
+    def forecast_check_alerts(self, data):
+        """Сповіщення з трея про дощ, сніг, грозу чи ожеледицю — по одному разу на подію."""
+        if not self.forecast_on.get() or self.tray is None:
+            return
+        try:
+            for key, text in forecast_alerts(data, "uk"):
+                tag = (data.get("place"), key, datetime.date.today(), datetime.datetime.now().hour // 3)
+                if tag in self._fc_alerted:
+                    continue
+                self._fc_alerted.add(tag)
+                if len(self._fc_alerted) > 60:
+                    self._fc_alerted.clear()
+                self.tray.notify("Nimbo · " + str(data.get("place", "")), text)
+        except Exception:
+            pass
+
+    def apply_weather_sync(self):
+        """«Ефекти за погодою»: зараз іде сніг — падає сніг, дощ чи гроза — дощ (і блискавки)."""
+        fc = self._fc
+        on = bool(self.weather_sync.get()) and bool(fc)
+        self._storm = bool(on and int(fc.get("code") or 0) >= 95)
+        cur = self.theme.get()
+        want = None
+        if on:
+            code = int(fc.get("code") or 0)
+            if code in SNOW_CODES:
+                want = "snow"
+            elif code in RAIN_CODES or code >= 95:
+                want = "rain"
+        if want is not None:
+            if self._wx_base_theme is None:
+                self._wx_base_theme = cur
+            if cur != want:
+                self.theme.set(want)
+                self.on_theme()
+        elif self._wx_base_theme is not None:            # погода заспокоїлась / режим вимкнено
+            base, self._wx_base_theme = self._wx_base_theme, None
+            if cur != base and base in THEME:
+                self.theme.set(base)
+                self.on_theme()
+
     def forecast_poll(self):
         if self._fc_result is None:
             self.root.after(300, self.forecast_poll)
@@ -7862,7 +8183,10 @@ class SnowApp:
         self._fc_busy = False
         if data:
             self._fc = data
+            self._fc_cache[self._fc_city.lower()] = (data, time.monotonic())
             self._fc_next = time.monotonic() + 20 * 60
+            self.forecast_check_alerts(data)
+            self.apply_weather_sync()
             icon, desc = wmo_info(data["code"])
             self.forecast_text.set(f"{data['place']}: {fmt_temp(data['temp'])}, {desc}, "
                                    f"вітер {data['wind']:.0f} м/с. Оновлено о "
@@ -8053,6 +8377,7 @@ class SnowApp:
                 "clock_on": self.clock_on, "clock_lang": self.clock_lang,
                 "clock_pos": self.clock_pos, "clock_size": self.clock_size,
                 "forecast_on": self.forecast_on, "forecast_city": self.forecast_city,
+                "weather_sync": self.weather_sync,
                 "music_on": self.music_on, "clock_style": self.clock_style,
                 "clock_font": self.clock_font, "clock_font_custom": self.clock_font_custom,
                 "widget_bg": self.widget_bg,
@@ -10005,6 +10330,7 @@ class SnowApp:
             self.fox_timer = 0
         else:
             self.canvas.delete(FOX_TAG)
+            self.canvas.delete("fox_mask")
             self.fox = None
 
     def pointer_xy(self):
@@ -10054,7 +10380,13 @@ class SnowApp:
             fx = self.fox = {"x": x0, "y": float(self.floor), "vx": 0.0, "vy": 0.0,
                              "dir": 1 if side < 0 else -1, "ph": 0.0, "air": False,
                              "cool": 0, "v": 0.0}
-        tx = min(max(px, 40), self.W - 40)
+        # курсор довго не рухається — лисиця засинає (і менше навантажує ЦП)
+        now_m = time.monotonic()
+        q = (px // 4, py // 4)
+        if q != getattr(self, "_ptr_q", None):
+            self._ptr_q, self._ptr_t = q, now_m
+        sleepy = now_m - getattr(self, "_ptr_t", now_m) > FOX_SLEEP_AFTER
+        tx = fx["x"] if sleepy else min(max(px, 40), self.W - 40)
         dx = tx - fx["x"]
         dist = abs(dx)
         if dist > 70:
@@ -10078,7 +10410,7 @@ class SnowApp:
             else:
                 fx["y"] += (ny - fx["y"]) * 0.5
                 # курсор високо — стрибає на вікна
-                if fx["cool"] == 0 and py < fx["y"] - 70 and dist < 700:
+                if fx["cool"] == 0 and not sleepy and py < fx["y"] - 70 and dist < 700:
                     h = fx["y"] - py + 40
                     fx["vy"] = -min(33.0, max(12.0, math.sqrt(2 * G * h)))
                     fx["air"] = True
@@ -10130,7 +10462,14 @@ class SnowApp:
                     self.spawn_chunk(bx, fx["y"] - 8, d * random.uniform(1.5, 5),
                                      -random.uniform(3, 8), moved * 0.8 / n,
                                      random.uniform(1.6, 3.2), soft=True)
-        self.draw_fox(px, py)
+        fx["sleep"] = bool(sleepy and not fx["air"] and abs(fx["vx"]) < 0.3)
+        if (not fx["air"] and fx["vx"] == 0.0 and self.frame % 2 and not fx["sleep"]
+                and self.canvas.find_withtag(FOX_TAG)):
+            # стоїть на місці — досить малювати через кадр
+            self.canvas.tag_raise(FOX_TAG)
+            self.occlude("fox_mask", FOX_TAG, FOX_TAG, top_pad=10, grid=32)
+        else:
+            self.draw_fox(px, py)
 
     def draw_fox(self, px, py):
         fx = self.fox
@@ -10260,9 +10599,14 @@ class SnowApp:
         cv.create_rectangle(*B(1, -38), *B(5, -41), fill="#4a4f57", outline="", tags=tg)
         oval(*B(3, -43), 3.4, 3.4, lamp, "#8a2a00")
         oval(*B(2.2, -44), 1.1, 1.1, "#fff6c0")
-        bb = cv.bbox(FOX_TAG)
-        if bb and self.box_under_window(bb[0], bb[1], bb[2], bb[3]):
-            cv.itemconfigure(FOX_TAG, state="hidden")     # лисиця лише на робочому столі
+        if fx.get("sleep"):                                   # сплячка: літають «z»
+            up = (self.frame // 3) % 14
+            for k, ch in enumerate(("z", "Z", "Z")):
+                zy = g - (62 + k * 16) * s - up * (1 + 0.3 * k)
+                cv.create_text(fx["x"] + d * (34 + k * 9) * s, zy, text=ch, fill="#cfe3ff",
+                               font=("Segoe UI", int((8 + 3 * k) * s), "bold italic"), tags=tg)
+        # лисиця на задньому плані: вікна закривають її, але вона не зникає
+        self.occlude("fox_mask", FOX_TAG, FOX_TAG, top_pad=10, grid=32)
 
     def pick_theme(self):
         self.on_theme()
@@ -11051,7 +11395,8 @@ class SnowApp:
     FX_PALETTE = ["#ff4d4d", "#ffd23f", "#4dd2ff", "#7dff7d", "#ff7ad9", "#b48cff", "#ffffff"]
 
     def fx_next_in(self, kind):
-        lo, hi = {"star": (150, 420), "santa": (1800, 3600), "fire": (45, 120)}[kind]
+        lo, hi = {"star": (150, 420), "santa": (1800, 3600), "fire": (45, 120),
+                  "bolt": (90, 330)}[kind]
         return self.frame + random.randint(lo, hi)
 
     def fx_fire_active(self):
@@ -11371,6 +11716,9 @@ class SnowApp:
                  amp=amp, lam=random.uniform(150, 190) * s, phi=random.uniform(0, 6.28),
                  gait=GAIT, reins=(reins, reins_xy), trace=(trace, trace_xy))
         self.fx_santa_pose(o)
+        bb = cv.bbox(tag)
+        if bb:                                       # межі упряжки відносно (x, base) — один раз
+            o["ext"] = (bb[0] - x0, bb[1] - y0, bb[2] - x0, bb[3] - y0)
         self._fx.append(o)
         cv.tag_raise("fx")
 
@@ -11433,6 +11781,37 @@ class SnowApp:
             parts.append([x, y, math.cos(a) * sp, math.sin(a) * sp, it])
         return dict(kind="burst", tag=tag, x=x, y=y, parts=parts, life=56, hid=False)
 
+    def fx_spawn_bolt(self):
+        """Блискавка під час грози: рвана лінія зверху вниз і коротке блимання екрана."""
+        cv = self.canvas
+        tag = self.fx_tag()
+        T = ("fx", tag)
+        x = random.uniform(self.W * 0.1, self.W * 0.9)
+        y_end = random.uniform(self.floor * 0.35, self.floor * 0.8)
+        pts, y = [x, 0.0], 0.0
+        while y < y_end:
+            y += random.uniform(24, 46)
+            x += random.uniform(-30, 30)
+            pts += [x, min(y, y_end)]
+        flash = cv.create_rectangle(0, 0, self.W, self.floor, fill="#dfe6ff", stipple="gray12",
+                                    outline="", tags=T)
+        glow = cv.create_line(*pts, fill="#8fa8ff", width=7, joinstyle="round", tags=T)
+        core = cv.create_line(*pts, fill="#ffffff", width=2, joinstyle="round", tags=T)
+        self._fx.append(dict(kind="bolt", tag=tag, life=9, items=(flash, glow, core), hid=False))
+        cv.tag_raise("fx")
+
+    def fx_spawn_gift_drop(self, x, y, vx):
+        """Санта скидає подарунок: він падає й лягає на стіл — клікніть, щоб відкрити."""
+        cv = self.canvas
+        tag = self.fx_tag()
+        T = ("fx", tag)
+        col = random.choice(CONFETTI_COLORS)
+        cv.create_rectangle(x - 9, y - 9, x + 9, y + 9, fill=col, outline="#ffffff", tags=T)
+        cv.create_line(x, y - 9, x, y + 9, fill="#ffe27a", width=3, tags=T)
+        cv.create_line(x - 9, y, x + 9, y, fill="#ffe27a", width=3, tags=T)
+        self._fx_new.append(dict(kind="gift_drop", tag=tag, x=x, y=y, vx=vx * 0.25, vy=1.0, hid=False))
+        cv.tag_raise("fx")
+
     def fx_flash(self, x, y):
         tag = self.fx_tag()
         it = self.canvas.create_oval(x - 4, y - 4, x + 4, y + 4, outline="#ffffff", width=4,
@@ -11442,7 +11821,8 @@ class SnowApp:
     def fx_spark(self, x, y, d):
         tag = self.fx_tag()
         col = random.choice(("#ffe27a", "#ffffff", "#ffd23f", "#bfe8ff", "#ffb3d9", "#b8ffd9"))
-        it = self.canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill=col, outline="", tags=("fx", tag))
+        it = self.canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill=col, outline="",
+                                     tags=("fx", tag, "fx_spark"))
         return dict(kind="spark", tag=tag, x=x, y=y, vx=-d * random.uniform(0.4, 1.6),
                     vy=random.uniform(0.2, 1.4), life=26, item=it, hid=False)
 
@@ -11468,7 +11848,6 @@ class SnowApp:
             cv.coords(o["glint"][0], x - r, y, x + r, y)
             cv.coords(o["glint"][1], x, y - r, x, y + r)
             cv.coords(o["head"], x - 3, y - 3, x + 3, y + 3)
-            self.fx_set_hidden(o, self.fx_hidden(x - 150, y - 30, x + 10, y + 70))
             return True
         if kind == "santa":
             o["t"] += 0.07
@@ -11481,11 +11860,21 @@ class SnowApp:
                 return False
             self.fx_santa_pose(o)
             ny = o["y"]
+            if (o["n"] % 70 == 0 and self.game.get() and 0.12 * self.W < nx < 0.88 * self.W
+                    and random.random() < 0.35):
+                self.fx_spawn_gift_drop(nx, ny + 24 * s, o["vx"] * d)
             if o["n"] % 2 == 0 and not o["hid"]:
                 self._fx_new.append(self.fx_spark(nx - d * 100 * s + random.uniform(-6, 6),
                                                   ny - 18 * s + random.uniform(-14, 14), d))
-            # Санта — на задньому плані: вікна закривають його, але він не зникає
-            if o["n"] % 2 == 0:
+            # Санта — на задньому плані: вікна закривають його, але він не зникає.
+            # Маска щокадру (інакше з краю видно смужку), але без cv.bbox по сотнях елементів.
+            ext = o.get("ext")
+            if ext:
+                pad = 45 * s
+                self.occlude(o["tag"] + "_m", o["tag"], o["tag"], grid=48,
+                             box=(nx + ext[0] - pad, o["base"] + ext[1] - pad - o["amp"],
+                                  nx + ext[2] + pad, o["base"] + ext[3] + pad + o["amp"]))
+            elif o["n"] % 2 == 0:
                 self.occlude(o["tag"] + "_m", o["tag"], o["tag"])
             talk = "normal" if 12.0 < o["t"] < 15.0 and not o["hid"] else "hidden"
             for it in o["words"]:
@@ -11499,6 +11888,28 @@ class SnowApp:
             o["y"] += o["vy"]
             r = 0.6 + 2.6 * o["life"] / 26
             cv.coords(o["item"], o["x"] - r, o["y"] - r, o["x"] + r, o["y"] + r)
+            return True
+        if kind == "bolt":
+            o["life"] -= 1
+            if o["life"] <= 0:
+                return False
+            flash, glow, core = o["items"]
+            on = o["life"] % 4 != 1                       # мерехтіння
+            cv.itemconfigure(glow, state="normal" if on else "hidden")
+            cv.itemconfigure(core, state="normal" if on else "hidden")
+            cv.itemconfigure(flash, state="normal" if o["life"] >= 7 else "hidden")
+            return True
+        if kind == "gift_drop":
+            o["vy"] += 0.55
+            dx, dy = o["vx"], o["vy"]
+            o["x"] += dx
+            o["y"] += dy
+            cv.move(o["tag"], dx, dy)
+            if o["y"] >= self.surface(o["x"]) - 10 or o["y"] > self.floor:
+                if sum(1 for q in self.objects.values() if q.kind == "gift") < 6:
+                    self.add_object("gift", o["x"], 0)
+                    self.say("Санта залишив подарунок — клікніть, щоб відкрити!")
+                return False
             return True
         if kind == "flash":
             o["life"] -= 1
@@ -11519,7 +11930,6 @@ class SnowApp:
             cv.coords(o["head"], x - 2, y - 2, x + 2, y + 2)
             for k, tr in enumerate(o["trail"]):
                 cv.coords(tr, x + random.uniform(-1, 1), y + 10 * k, x, y + 10 * (k + 1))
-            self.fx_set_hidden(o, self.fx_hidden(x - 6, y - 6, x + 6, y + 40))
             return True
         if kind == "burst":
             o["life"] -= 1
@@ -11535,9 +11945,6 @@ class SnowApp:
                 cv.coords(p[4], p[0] - r, p[1] - r, p[0] + r, p[1] + r)
                 if tw:                                       # мерехтіння наприкінці
                     cv.itemconfigure(p[4], state="hidden" if random.random() < 0.3 else "normal")
-            if o["life"] % 3 == 0:
-                x, y = o["x"], o["y"]
-                self.fx_set_hidden(o, self.fx_hidden(x - 110, y - 110, x + 110, y + 150))
             return True
         return False
 
@@ -11552,7 +11959,15 @@ class SnowApp:
         if self.fx_fire.get() != "off" and self.fx_fire_active() and frame >= self._fx_due["fire"]:
             self._fx_due["fire"] = self.fx_next_in("fire")
             self.fx_spawn_rocket()
+        if getattr(self, "_storm", False) and frame >= self._fx_due.setdefault("bolt", frame + 60):
+            self._fx_due["bolt"] = self.fx_next_in("bolt")
+            self.fx_spawn_bolt()
         if not self._fx:
+            self.canvas.delete("fx_spark_m")
+            self.canvas.delete("fx_all_m")
+            occ = self.__dict__.setdefault("_occ", {})
+            occ.pop("fx_spark_m", None)
+            occ.pop("fx_all_m", None)
             return
         cv = self.canvas
         keep = []
@@ -11562,8 +11977,17 @@ class SnowApp:
             else:
                 cv.delete(o["tag"])
                 cv.delete(o["tag"] + "_m")            # і маска вікон, якщо була
+                self.__dict__.setdefault("_occ", {}).pop(o["tag"] + "_m", None)
         self._fx = keep + self._fx_new
         self._fx_new = []
+        # іскри Санти — теж на задньому плані: вікна закривають їх, а не лишають поверх
+        self.occlude("fx_spark_m", "fx_spark", "fx_spark", grid=32)
+        # зірки, ракети й салюти — так само на задньому плані (одна спільна маска)
+        if any(o["kind"] in ("star", "rocket", "burst", "gift_drop") for o in self._fx):
+            self.occlude("fx_all_m", "fx", "fx", grid=64)
+        else:
+            cv.delete("fx_all_m")
+            self.__dict__.setdefault("_occ", {}).pop("fx_all_m", None)
 
     # ---------- тихий режим, економія, гарячі клавіші, дзвіночки ----------
     def _quiet_tick(self):
@@ -12578,6 +13002,16 @@ class SnowApp:
         busy = time.monotonic() < getattr(self, "_busy_until", 0)
         if busy:                      # трохи рідші кадри з ширшими кроками — швидкість та сама
             eco, delay = 1.5, 45
+        # «Економія»: курсор давно не рухався — рідші кадри (швидкість та сама, як на акумуляторі)
+        if self.eco_on.get():
+            if frame % 10 == 0:
+                p_ = self.pointer_xy()
+                if p_ is not None:
+                    q_ = (p_[0] // 4, p_[1] // 4)
+                    if q_ != getattr(self, "_ptr_q", None):
+                        self._ptr_q, self._ptr_t = q_, time.monotonic()
+            if time.monotonic() - getattr(self, "_ptr_t", time.monotonic()) > IDLE_ECO_AFTER:
+                eco, delay = 1.5, 45
         slow = 2 if busy else 1       # гірлянди, сяйво й кучугури оновлюються рідше, але не стоять
         cv = self.canvas
         T = THEME[self.theme.get()]
@@ -12599,7 +13033,7 @@ class SnowApp:
         # вікна — через кадр: відкрили/посунули вікно — оновлюємо одразу.
         force = False
         # поки вікно тягнуть чи гортають, дорогі опитування й перемальовування відкладаємо
-        if not busy and frame % 3 == 0:
+        if not busy:                          # відбиток активного вікна — щокадру (2 дешеві виклики Win32)
             sig = foreground_sig()
             force = sig != self._fg_sig      # вікно відкрили чи посунули — одразу ховаємо сніг
             self._fg_sig = sig
@@ -12965,7 +13399,7 @@ AURORA_PALETTES = {
 }
 SEASONAL_DEFAULTS = {
     "auto_update": True, "auto_update_install": False, "update_checked": "",
-    "frost_on": False, "cursor_snow": True, "crystal_on": True,
+    "frost_on": False, "idle_frost": True, "cursor_snow": True, "crystal_on": True,
     "aurora_color": "mixed", "snowman_growth": False,
     "penguin_on": False, "squirrel_on": False, "reindeer_on": False,
     "santa_waves": True, "desktop_tree": False, "chimney_on": False,
@@ -13202,6 +13636,9 @@ class SeasonalSnowApp(SnowApp):
         self._mouse_down = False
         self._frost_age = {}
         self._frost_sig = None
+        self._audio_meter = AudioMeter()
+        self._ifrost = dict(p=0.0, stage=0, t=time.monotonic(), chk=0.0, idle=0.0, media=False,
+                            mt=0.0, mv=False, geo=None, polys=None, haze=None)
         self._snowman_key = None
         self._tree_key = None
         self._house_key = None
@@ -13273,6 +13710,9 @@ class SeasonalSnowApp(SnowApp):
         group = self.ui_group(parent, "Зимові ефекти")
         for title, detail, var in (
             ("Іній на вікнах", "Візерунок повільно росте вздовж видимих країв", self.frost_on),
+            ("Іній на моніторі в простої",
+             "Без руху мишки й клавіатури ~3 хв екран вкривається інієм; з відео чи музикою — ні",
+             self.idle_frost),
             ("Сніг реагує на курсор", "Розлітається від миші; клік здіймає хмару без перехоплення кліків", self.cursor_snow),
             ("Кристалічні сніжинки", "Шість променів, різні відгалуження й повільне обертання", self.crystal_on),
             ("Сніговик із кучугури", "Ліпиться зі справді накопиченого снігу; навесні тане", self.snowman_growth),
@@ -13856,6 +14296,147 @@ class SeasonalSnowApp(SnowApp):
             elif v is not None:
                 imp.pop(flake.item, None)
 
+    def media_active(self):
+        """Щось відтворюється: відео на весь екран, будь-який звук на виході чи плеєр у віджеті."""
+        st = self._ifrost
+        now = time.monotonic()
+        if now - st["mt"] < 1.0:
+            return st["mv"]
+        st["mt"] = now
+        v = False
+        try:
+            skip = {h for h in (self.overlay_hwnd, self.catcher_hwnd, self.countdown_hwnd,
+                                self.clock_hwnd, self.forecast_hwnd, self.music_hwnd) if h}
+            own = (self.ambient_kind.get() != "off" or self._carol_busy
+                   or now < self._melody_playing_until)       # власні звуки Nimbo не рахуємо
+            if foreground_fullscreen(skip):
+                v = True
+            elif self._music and len(self._music) > 2 and self._music[2]:
+                v = True
+            elif not own:
+                pk = self._audio_meter.peak()
+                v = pk is not None and pk > 0.003
+        except Exception:
+            v = False
+        st["mv"] = v
+        return v
+
+    def step_idle_frost(self):
+        """Довго без вводу — екран поволі вкривається інієм; рух, звук чи відео — іній тане."""
+        st = self._ifrost
+        now = time.monotonic()
+        dt = min(0.5, now - st["t"])
+        st["t"] = now
+        eligible = (self.idle_frost.get() and self.theme.get() == "snow"
+                    and not self.no_weather and not self._quiet)
+        if eligible and now - st["chk"] >= 0.5:
+            st["chk"] = now
+            idle = input_idle_seconds()
+            if idle is None:                              # запасний шлях — лише курсор
+                p_ = self.pointer_xy()
+                if p_ is not None:
+                    q_ = (p_[0] // 4, p_[1] // 4)
+                    if q_ != getattr(self, "_ptr_q", None):
+                        self._ptr_q, self._ptr_t = q_, now
+                idle = now - getattr(self, "_ptr_t", now)
+            st["idle"] = idle
+            # звук питаємо лише коли іній от-от почнеться або вже росте
+            st["media"] = self.media_active() if (idle >= IDLE_FROST_AFTER - 5 or st["p"] > 0) else False
+        want = eligible and st["idle"] >= IDLE_FROST_AFTER and not st["media"]
+        p = st["p"]
+        if want:
+            p = min(1.0, p + dt / IDLE_FROST_GROW)
+        elif p > 0:
+            p = max(0.0, p - dt / IDLE_FROST_MELT)
+        st["p"] = p
+        stage = int(math.ceil(p * 32)) if p > 0 else 0
+        if stage != st["stage"]:
+            st["stage"] = stage
+            self.draw_idle_frost(stage / 32.0)
+
+    def prepare_idle_frost(self):
+        """Нова «картинка» інію: випадкові краї й кристали-папороті (щоразу інші)."""
+        rnd = random.Random()
+        W, H = self.W, self.H
+        n = 40
+        noise = [rnd.random() for _ in range(n + 1)]
+
+        def fern(x, y, ang, L, depth):
+            x2, y2 = x + math.cos(ang) * L, y + math.sin(ang) * L
+            segs = [(x, y, x2, y2)]
+            if depth > 0:
+                for k in (0.35, 0.6, 0.85):
+                    bx, by = x + (x2 - x) * k, y + (y2 - y) * k
+                    for sg in (-1, 1):
+                        segs += fern(bx, by, ang + sg * 1.0, L * 0.38 * (1.1 - k * 0.5), depth - 1)
+            return segs
+
+        crystals = []
+        m = min(W, H)
+        count = 44
+        order = list(range(count))
+        rnd.shuffle(order)
+        for i in range(count):
+            side, u = rnd.randrange(4), rnd.random()
+            x, y = ((W * u, 0), (W, H * u), (W * u, H), (0, H * u))[side]
+            base = (math.pi / 2, math.pi, -math.pi / 2, 0.0)[side]      # всередину екрана
+            ang = base + rnd.uniform(-0.8, 0.8)
+            segs = fern(x, y, ang, rnd.uniform(0.05, 0.12) * m, 2)
+            crystals.append(dict(th=0.04 + 0.86 * order[i] / count, segs=segs, ids=None))
+        self._ifrost["geo"] = dict(noise=noise, crystals=crystals)
+
+    def idle_band(self, side, d, noise):
+        """Багатокутник смуги інію вздовж краю екрана (глибина d, рваний внутрішній край)."""
+        W, H = self.W, self.H
+        n = len(noise) - 1
+        edge = ((lambda u: (W * u, 0.0)), (lambda u: (float(W), H * u)),
+                (lambda u: (W * u, float(H))), (lambda u: (0.0, H * u)))[side]
+        nx, ny = ((0, 1), (-1, 0), (0, -1), (1, 0))[side]
+        a, b = edge(0.0), edge(1.0)
+        pts = [a[0], a[1], b[0], b[1]]
+        for i in range(n, -1, -1):
+            u = i / n
+            f = d * (0.4 + 0.9 * noise[i]) * (1 + 1.1 * (1 - 2 * min(u, 1 - u)) ** 2)
+            x, y = edge(u)
+            pts += [x + nx * f, y + ny * f]
+        return pts
+
+    def draw_idle_frost(self, p):
+        cv = self.canvas
+        st = self._ifrost
+        if p <= 0:
+            cv.delete("idle_frost")
+            st["geo"], st["polys"], st["haze"] = None, None, None
+            return
+        if st["geo"] is None:
+            self.prepare_idle_frost()
+        geo = st["geo"]
+        maxd = 0.2 * min(self.W, self.H)
+        if st["polys"] is None:
+            st["polys"] = [cv.create_polygon(0, 0, 0, 0, 0, 0, fill=col, stipple=stip, outline="",
+                                             tags="idle_frost")
+                           for col, stip in (("#cfe8f5", "gray25"), ("#eaf7ff", "gray50"))
+                           for _ in range(4)]
+        for layer in (0, 1):
+            d = p * maxd * (1.0 if layer == 0 else 0.55)
+            for side in range(4):
+                cv.coords(st["polys"][layer * 4 + side], *self.idle_band(side, d, geo["noise"]))
+        for c in geo["crystals"]:                       # кристали з'являються по одному й зникають при таненні
+            if p >= c["th"] and c["ids"] is None:
+                c["ids"] = [cv.create_line(*sg, fill="#eaf8ff", width=1, tags="idle_frost")
+                            for sg in c["segs"]]
+            elif p < c["th"] and c["ids"] is not None:
+                for it in c["ids"]:
+                    cv.delete(it)
+                c["ids"] = None
+        if p >= 0.55 and st["haze"] is None:             # легка паволока на всьому екрані
+            st["haze"] = cv.create_rectangle(0, 0, self.W, self.H, fill="#dff1fb", stipple="gray12",
+                                             outline="", tags="idle_frost")
+        elif p < 0.55 and st["haze"] is not None:
+            cv.delete(st["haze"])
+            st["haze"] = None
+        cv.tag_raise("idle_frost")
+
     def draw_frost(self):
         cv = self.canvas
         if not self.frost_on.get() or self.theme.get() != "snow" or self.no_weather:
@@ -14277,6 +14858,7 @@ class SeasonalSnowApp(SnowApp):
             return
         try:
             if self.frame % 3 == 0:
+                self.step_idle_frost()
                 self.step_wildlife()
                 self.draw_desktop_decor()
             if self.frame % (16 if busy else 8) == 0:
